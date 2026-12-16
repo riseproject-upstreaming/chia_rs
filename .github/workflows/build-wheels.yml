@@ -228,6 +228,52 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+  build-wheels-riscv64:
+    name: Wheel - Ubuntu ${{ matrix.python }} riscv64
+    runs-on: ubuntu-24.04-riscv
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.11", "3.12", "3.13", "3.14"]
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Build and test Linux riscv64 wheel with maturin on Python ${{ matrix.python }}
+        env:
+          PYTHON_VERSION: ${{ matrix.python }}
+        run: |
+          PY_TAG="cp${PYTHON_VERSION/./}"
+          docker run --rm --pull always \
+            -v "${{ github.workspace }}:/ws" --workdir=/ws \
+            -e "PY_TAG=${PY_TAG}" \
+            quay.io/pypa/manylinux_2_39_riscv64 \
+            bash -exc '
+              apt-get update && apt-get install -y --no-install-recommends libssl-dev pkg-config && rm -rf /var/lib/apt/lists/*
+              curl --proto "=https" --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --default-toolchain none
+              . "$HOME/.cargo/env"
+              "/opt/python/${PY_TAG}-${PY_TAG}/bin/python" -m venv /venv
+              . /venv/bin/activate
+              pip install --upgrade pip
+              pip install maturin
+              CC=gcc maturin build --release --manylinux 2_39 -m wheel/Cargo.toml --features=openssl,pyo3/extension-module
+              deactivate
+              "/opt/python/${PY_TAG}-${PY_TAG}/bin/python" -m venv /test-venv
+              . /test-venv/bin/activate
+              pip install --upgrade pip
+              pip install --no-index --no-deps --only-binary :all: --find-links target/wheels/ chia_rs
+              pip install typing_extensions colorama pytest pytest-xdist clvm
+              pytest tests
+            '
+
+      - name: Upload artifacts
+        uses: actions/upload-artifact@v7
+        with:
+          name: packages-Ubuntu-${{ matrix.python }}-riscv64
+          path: ./target/wheels/
+
   # Attach the .pdb archives to the release (release assets persist as long as the
   # release, unlike the retention-bounded build artifacts). This is the only job
   # with contents: write; it runs only on releases and compiles nothing, keeping
@@ -510,6 +556,7 @@ jobs:
     runs-on: ${{ matrix.os.runs-on[matrix.arch.matrix] }}
     needs:
       - build-wheels
+      - build-wheels-riscv64
       - build-sdist
       - fmt
       - clippy
